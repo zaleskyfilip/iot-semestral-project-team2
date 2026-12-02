@@ -7,8 +7,26 @@ const configRoutes = require('./routes/config-routes');
 const dashboardRoutes = require('./routes/dashboard-routes');
 const controlRoutes = require('./routes/control-routes');
 const authRoutes = require('./routes/auth-routes');
+const { rateLimit } = require('express-rate-limit');
 
 const app = express();
+
+// Railway sits in front of the app as a proxy.
+// Without this, every request looks like it comes from Railway's address
+app.set('trust proxy', 1);
+
+// Max 120 requests per minute per IP address
+app.use(
+  rateLimit({
+    windowMs: 60 * 1000,
+    limit: 120,
+    standardHeaders: 'draft-8',
+    legacyHeaders: false,
+    handler: (req, res, next) => {
+      next(new AppError('tooManyRequests', 'Too many requests, try again later.', 429));
+    },
+  })
+);
 
 app.use(express.json({ limit: '1mb' }));
 
