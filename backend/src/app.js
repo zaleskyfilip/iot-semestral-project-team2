@@ -6,6 +6,7 @@ const telemetryRoutes = require('./routes/telemetry-routes');
 const configRoutes = require('./routes/config-routes');
 const dashboardRoutes = require('./routes/dashboard-routes');
 const controlRoutes = require('./routes/control-routes');
+const authRoutes = require('./routes/auth-routes');
 
 const app = express();
 
@@ -23,6 +24,7 @@ app.use('/api/v1/telemetry', telemetryRoutes);
 app.use('/api/v1/config', configRoutes);
 app.use('/api/v1/dashboard', dashboardRoutes);
 app.use('/api/v1/control', controlRoutes);
+app.use('/api/v1/auth', authRoutes);
 
 app.use((req, res) => {
   res.status(404).json({
