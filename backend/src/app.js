@@ -8,12 +8,18 @@ const dashboardRoutes = require('./routes/dashboard-routes');
 const controlRoutes = require('./routes/control-routes');
 const authRoutes = require('./routes/auth-routes');
 const { rateLimit } = require('express-rate-limit');
+const cors = require('cors');
 
 const app = express();
 
 // Railway sits in front of the app as a proxy.
 // Without this, every request looks like it comes from Railway's address
 app.set('trust proxy', 1);
+
+// Only active when CORS_ORIGIN is set (on Railway). Locally the Vite proxy
+if (process.env.CORS_ORIGIN) {
+  app.use(cors({ origin: process.env.CORS_ORIGIN }));
+}
 
 // Max 120 requests per minute per IP address
 app.use(
