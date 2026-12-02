@@ -52,7 +52,7 @@ async function receive(input) {
     });
   }
 
-  await stationDao.updateStatus(input.stationId, 'ONLINE', new Date());
+ await stationDao.touchLastSeen(input.stationId);
 
   const output = { status: 'OK', telemetryId: saved ? saved.id : null };
   if (warnings.length > 0) {
@@ -94,7 +94,7 @@ async function receiveBatch(input) {
     });
   }
 
-  await stationDao.updateStatus(input.stationId, 'ONLINE', new Date());
+  await stationDao.touchLastSeen(input.stationId);
 
   const output = { status: 'OK', savedCount };
   if (warnings.length > 0) {

@@ -4,14 +4,6 @@ const { validateInput } = require('../validation/validate');
 const { currentSchema } = require('../validation/dashboard-schemas');
 const AppError = require('../errors/app-error');
 
-// if a station hasnt sent anything for this long -> offline
-const OFFLINE_AFTER_MINUTES = 5;
-
-function getConnectionStatus(station) {
-  if (!station.lastSeenAt) return 'OFFLINE';
-  const minutesAgo = (Date.now() - station.lastSeenAt.getTime()) / 60000;
-  return minutesAgo <= OFFLINE_AFTER_MINUTES ? 'ONLINE' : 'OFFLINE';
-}
 
 // GET /api/dashboard/current
 async function getCurrent(input) {
@@ -43,7 +35,7 @@ async function getCurrent(input) {
   const output = {
     stationId: station.id,
     mode: latest.mode,
-    connectionStatus: getConnectionStatus(station),
+    connectionStatus: station.status,
     lastUpdate: latest.timestamp,
     scores: latest.scores,
     metrics,

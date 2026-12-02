@@ -1,7 +1,9 @@
 const { pool } = require('../db');
 
 const COLUMNS = `
-  id, name, status,
+  id, name,
+  CASE WHEN last_seen_at > now() - interval '5 minutes'
+       THEN 'ONLINE' ELSE 'OFFLINE' END AS status,
   last_seen_at AS "lastSeenAt",
   created_at   AS "createdAt",
   updated_at   AS "updatedAt"
@@ -18,15 +20,8 @@ async function findById(id) {
   return rows[0] ?? null;
 }
 
-async function updateStatus(id, status, lastSeenAt) {
-  const { rows } = await pool.query(
-    `UPDATE station
-     SET status = $2, last_seen_at = $3, updated_at = now()
-     WHERE id = $1
-     RETURNING ${COLUMNS}`,
-    [id, status, lastSeenAt]
-  );
-  return rows[0] ?? null;
+async function touchLastSeen(id) {
+  await pool.query('UPDATE station SET last_seen_at = now() WHERE id = $1', [id]);
 }
 
-module.exports = { findAll, findById, updateStatus };
+module.exports = { findAll, findById, touchLastSeen };
