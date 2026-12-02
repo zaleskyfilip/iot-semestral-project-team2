@@ -18,6 +18,13 @@ async function sendAction(input, role) {
 
   const payload = input.payload ?? {};
 
+  // SET_MODE makes no sense without a mode
+  if (input.action === 'SET_MODE' && !payload.mode) {
+    throw new AppError('modeRequired', 'SET_MODE requires payload.mode.', 400, {
+      action: input.action,
+    });
+  }
+
     // user can set modes but cannot do hardware tests (LED, buzzer etc.) - admin only
     if (role === 'USER' && input.action !== 'SET_MODE') {
     throw new AppError('forbidden', 'Role USER may only send SET_MODE.', 403, {
