@@ -1,55 +1,97 @@
-import { createContext, useContext, useState, type ReactNode } from 'react';
+import {
+    createContext,
+    useCallback,
+    useContext,
+    useEffect,
+    useState,
+    type ReactNode,
+} from 'react';
+import { api } from '../api/client';
 import type { UserRole } from '../types/atmodesq';
 
-const STORAGE_KEY = 'atmodesq_api_key';
-const STORAGE_ROLE = 'atmodesq_user_role';
-
-export const DEV_PRESETS: Record<UserRole, string> = {
-    ADMIN: 'dev-admin-key',
-    USER: 'dev-user-key',
-};
+const STORAGE_KEY = 'atmodesq_jwt_token';
 
 interface AuthContextValue {
-    apiKey: string;
+    token: string;
+    userEmail: string | null;
     userRole: UserRole;
     isAuthenticated: boolean;
-    setCredentials: (apiKey: string, role: UserRole) => void;
+    isAuthLoading: boolean;
+    login: (email: string, password: string) => Promise<void>;
     logout: () => void;
 }
 
 const AuthContext = createContext<AuthContextValue | null>(null);
 
 export function AuthProvider({ children }: { children: ReactNode }) {
-    const [apiKey, setApiKey] = useState<string>(
+    const [token, setToken] = useState<string>(
         () => localStorage.getItem(STORAGE_KEY) ?? ''
     );
-    const [userRole, setUserRole] = useState<UserRole>(() => {
-        const saved = localStorage.getItem(STORAGE_ROLE);
-        return saved === 'ADMIN' ? 'ADMIN' : 'USER';
-    });
+    const [userEmail, setUserEmail] = useState<string | null>(null);
+    const [userRole, setUserRole] = useState<UserRole>('USER');
+    const [isAuthLoading, setIsAuthLoading] = useState<boolean>(
+        () => Boolean(localStorage.getItem(STORAGE_KEY))
+    );
 
-    const setCredentials = (nextKey: string, nextRole: UserRole) => {
-        const trimmed = nextKey.trim();
-        localStorage.setItem(STORAGE_KEY, trimmed);
-        localStorage.setItem(STORAGE_ROLE, nextRole);
-        setApiKey(trimmed);
-        setUserRole(nextRole);
-    };
-
-    const logout = () => {
+    const logout = useCallback(() => {
         localStorage.removeItem(STORAGE_KEY);
-        localStorage.removeItem(STORAGE_ROLE);
-        setApiKey('');
+        localStorage.removeItem('atmodesq_api_key');
+        localStorage.removeItem('atmodesq_user_role');
+        setToken('');
+        setUserEmail(null);
         setUserRole('USER');
+    }, []);
+
+    useEffect(() => {
+        localStorage.removeItem('atmodesq_api_key');
+        localStorage.removeItem('atmodesq_user_role');
+
+        const storedToken = localStorage.getItem(STORAGE_KEY);
+        if (!storedToken) {
+            setIsAuthLoading(false);
+            return;
+        }
+
+        let active = true;
+        setIsAuthLoading(true);
+
+        api.getMe(storedToken)
+            .then((me) => {
+                if (!active) return;
+                setToken(storedToken);
+                setUserEmail(me.email);
+                setUserRole(me.role);
+            })
+            .catch(() => {
+                if (!active) return;
+                logout();
+            })
+            .finally(() => {
+                if (active) setIsAuthLoading(false);
+            });
+
+        return () => {
+            active = false;
+        };
+    }, [logout]);
+
+    const login = async (email: string, password: string) => {
+        const res = await api.login({ email, password });
+        localStorage.setItem(STORAGE_KEY, res.token);
+        setToken(res.token);
+        setUserEmail(res.user.email);
+        setUserRole(res.user.role);
     };
 
     return (
         <AuthContext.Provider
             value={{
-                apiKey,
+                token,
+                userEmail,
                 userRole,
-                isAuthenticated: Boolean(apiKey),
-                setCredentials,
+                isAuthenticated: Boolean(token),
+                isAuthLoading,
+                login,
                 logout,
             }}
         >

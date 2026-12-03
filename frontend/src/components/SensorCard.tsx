@@ -104,9 +104,9 @@ export function SensorCard({
                         className="inline-flex items-center gap-0.5 text-xs font-medium text-slate-500"
                     >
             {trend15m > 0.1 ? (
-                <ArrowUpRight className="h-3.5 w-3.5 text-amber-500" />
+                <ArrowUpRight className="h-3.5 w-3.5 text-slate-500" />
             ) : trend15m < -0.1 ? (
-                <ArrowDownRight className="h-3.5 w-3.5 text-emerald-500" />
+                <ArrowDownRight className="h-3.5 w-3.5 text-slate-500" />
             ) : (
                 <Minus className="h-3.5 w-3.5 text-slate-400" />
             )}

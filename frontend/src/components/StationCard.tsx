@@ -1,5 +1,5 @@
 import { Link } from 'react-router-dom';
-import { Clock, LayoutDashboard, LineChart, Settings } from 'lucide-react';
+import { Battery, Clock, LayoutDashboard, LineChart, Settings } from 'lucide-react';
 import type { Station, UserRole } from '../types/atmodesq';
 
 interface StationCardProps {
@@ -47,9 +47,17 @@ export function StationCard({ station, userRole, onSelect }: StationCardProps) {
           </span>
                 </div>
 
-                <div className="mt-4 flex items-center gap-1.5 text-xs text-slate-500">
-                    <Clock className="h-3.5 w-3.5" />
-                    Poslední kontakt: {formatDateTime(station.lastSeenAt)}
+                <div className="mt-4 space-y-1.5 text-xs text-slate-500">
+                    <div className="flex items-center gap-1.5">
+                        <Clock className="h-3.5 w-3.5" />
+                        Poslední kontakt: {formatDateTime(station.lastSeenAt)}
+                    </div>
+                    {typeof station.batteryPct === 'number' && (
+                        <div className="flex items-center gap-1.5">
+                            <Battery className="h-3.5 w-3.5" />
+                            {station.batteryPct} %
+                        </div>
+                    )}
                 </div>
             </div>
 

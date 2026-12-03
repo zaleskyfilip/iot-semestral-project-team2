@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import {
+    Battery,
     Bell,
     LayoutDashboard,
     Leaf,
@@ -23,6 +24,8 @@ interface AppHeaderProps {
     stationName?: string;
     connectionStatus?: ConnectionStatus | null;
     operatingMode?: OperatingMode;
+    liveMode?: OperatingMode | null;
+    batteryPct?: number | null;
     userRole: UserRole;
     onModeChange?: (mode: OperatingMode) => Promise<void>;
     onTestAction?: (action: 'TEST_LED' | 'TEST_BUZZER') => Promise<void>;
@@ -40,12 +43,14 @@ export function AppHeader({
                               stationName = '',
                               connectionStatus = null,
                               operatingMode = 'StandardOffice',
+                              liveMode = null,
+                              batteryPct = null,
                               userRole,
                               onModeChange,
                               onTestAction,
                           }: AppHeaderProps) {
     const location = useLocation();
-    const { logout } = useAuth();
+    const { logout, userEmail } = useAuth();
     const [isBusy, setIsBusy] = useState(false);
 
     const isOffline = connectionStatus === 'OFFLINE';
@@ -153,6 +158,16 @@ export function AppHeader({
                 </nav>
 
                 <div className="flex flex-wrap items-center gap-2">
+                    {typeof batteryPct === 'number' && (
+                        <span
+                            className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-800 px-2.5 py-1.5 text-xs font-medium text-slate-200"
+                            title="Stav baterie stanice"
+                        >
+                            <Battery className="h-3.5 w-3.5 text-emerald-400" />
+                            {batteryPct} %
+                        </span>
+                    )}
+
                     {stationId && onModeChange && (
                         <select
                             aria-label="Provozní režim"
@@ -167,6 +182,13 @@ export function AppHeader({
                                 </option>
                             ))}
                         </select>
+                    )}
+
+                    {liveMode && liveMode !== operatingMode && (
+                        <span className="inline-flex items-center gap-1.5 rounded-full bg-amber-400/15 px-2.5 py-1 text-xs font-semibold text-amber-200 ring-1 ring-amber-400/50">
+                            <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-amber-300" />
+                            Aktivní: {OPERATING_MODE_LABELS[liveMode]}
+                        </span>
                     )}
 
                     {stationId && userRole === 'ADMIN' && onTestAction && (
@@ -194,6 +216,15 @@ export function AppHeader({
                         </div>
                     )}
 
+                    {userEmail && (
+                        <span
+                            className="max-w-[14rem] truncate text-xs text-slate-400"
+                            title={userEmail}
+                        >
+                            {userEmail}
+                        </span>
+                    )}
+
                     <span className="rounded-md bg-slate-800 px-2 py-1 text-xs font-semibold text-slate-300">
             {userRole}
           </span>
@@ -201,7 +232,8 @@ export function AppHeader({
                     <button
                         type="button"
                         onClick={logout}
-                        title="Změnit API klíč"
+                        title="Odhlásit se"
+                        aria-label="Odhlásit se"
                         className="inline-flex items-center gap-1 rounded-lg p-1.5 text-slate-400 transition hover:bg-slate-800 hover:text-white"
                     >
                         <LogOut className="h-4 w-4" />

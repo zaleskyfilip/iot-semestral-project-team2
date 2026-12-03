@@ -2,9 +2,9 @@ import { useCallback, useEffect, useState } from 'react';
 import { useParams } from 'react-router-dom';
 import { AlertTriangle, RefreshCw } from 'lucide-react';
 import { ApiError, api } from '../api/client';
-import { ApiKeyPrompt } from '../components/ApiKeyPrompt';
 import { AppHeader } from '../components/AppHeader';
 import { KpiSummaryBar } from '../components/KpiSummaryBar';
+import { LoginForm } from '../components/LoginForm';
 import { TelemetryChartGroup } from '../components/TelemetryChartGroup';
 import { useAuth } from '../context/AuthContext';
 import type {
@@ -17,6 +17,9 @@ interface HistoryProps {
     defaultRange?: TimeRange;
 }
 
+const SESSION_EXPIRED_MESSAGE =
+    'Přihlášení vypršelo. Přihlaste se prosím znovu.';
+
 const RANGES: { value: TimeRange; label: string }[] = [
     { value: '24h', label: '24 hodin' },
     { value: '7d', label: '7 dní' },
@@ -25,7 +28,7 @@ const RANGES: { value: TimeRange; label: string }[] = [
 
 export function History({ defaultRange = '7d' }: HistoryProps) {
     const { stationId = '' } = useParams<{ stationId: string }>();
-    const { apiKey, userRole, isAuthenticated } = useAuth();
+    const { token, userRole, isAuthenticated, isAuthLoading, logout } = useAuth();
 
     const [range, setRange] = useState<TimeRange>(defaultRange);
     const [stationName, setStationName] = useState('');
@@ -33,19 +36,21 @@ export function History({ defaultRange = '7d' }: HistoryProps) {
         useState<ConnectionStatus | null>(null);
     const [history, setHistory] = useState<TelemetryHistoryResponse | null>(null);
     const [loading, setLoading] = useState(true);
-    const [unauthorized, setUnauthorized] = useState(false);
+    const [sessionExpired, setSessionExpired] = useState(false);
     const [error, setError] = useState<string | null>(null);
 
     const loadHistory = useCallback(async () => {
-        if (!apiKey || !stationId) return;
+        if (isAuthLoading || sessionExpired || !token || !stationId) return;
         setLoading(true);
         setError(null);
-        setUnauthorized(false);
 
         try {
             const [stationsRes, historyRes] = await Promise.all([
-                api.getStations(apiKey).catch(() => null),
-                api.getTelemetryHistory(apiKey, stationId, range),
+                api.getStations(token).catch((err: unknown) => {
+                    if (err instanceof ApiError && err.status === 401) throw err;
+                    return null;
+                }),
+                api.getTelemetryHistory(token, stationId, range),
             ]);
 
             const matched = stationsRes?.stations.find((s) => s.id === stationId);
@@ -57,7 +62,9 @@ export function History({ defaultRange = '7d' }: HistoryProps) {
             setHistory(historyRes);
         } catch (err) {
             if (err instanceof ApiError && err.status === 401) {
-                setUnauthorized(true);
+                setHistory(null);
+                setSessionExpired(true);
+                logout();
             } else {
                 setError(
                     err instanceof Error
@@ -68,11 +75,29 @@ export function History({ defaultRange = '7d' }: HistoryProps) {
         } finally {
             setLoading(false);
         }
-    }, [apiKey, stationId, range]);
+    }, [isAuthLoading, sessionExpired, token, stationId, range, logout]);
 
     useEffect(() => {
-        loadHistory();
+        void loadHistory();
     }, [loadHistory]);
+
+    if (isAuthLoading) {
+        return (
+            <div className="min-h-screen bg-slate-50">
+                <div className="h-16 animate-pulse border-b border-slate-800 bg-slate-900" />
+                <main className="mx-auto max-w-7xl space-y-4 px-4 py-6 sm:px-6">
+                    <div className="h-10 w-72 animate-pulse rounded-xl bg-slate-200" />
+                    <div className="h-28 animate-pulse rounded-2xl border border-slate-200 bg-white" />
+                    {[0, 1, 2].map((n) => (
+                        <div
+                            key={n}
+                            className="h-72 animate-pulse rounded-2xl border border-slate-200 bg-white"
+                        />
+                    ))}
+                </main>
+            </div>
+        );
+    }
 
     return (
         <div className="min-h-screen bg-slate-50">
@@ -84,14 +109,10 @@ export function History({ defaultRange = '7d' }: HistoryProps) {
             />
 
             <main className="mx-auto max-w-7xl space-y-6 px-4 py-6 sm:px-6">
-                {!isAuthenticated || unauthorized ? (
-                    <ApiKeyPrompt
-                        message={
-                            unauthorized
-                                ? 'Chybějící nebo neplatný API klíč (401 Unauthorized).'
-                                : undefined
-                        }
-                        onSuccess={loadHistory}
+                {!isAuthenticated || sessionExpired ? (
+                    <LoginForm
+                        message={sessionExpired ? SESSION_EXPIRED_MESSAGE : undefined}
+                        onSuccess={() => setSessionExpired(false)}
                     />
                 ) : (
                     <>
@@ -105,7 +126,6 @@ export function History({ defaultRange = '7d' }: HistoryProps) {
                                 </p>
                             </div>
 
-                            {/* TimeRangeSelector */}
                             <div className="inline-flex rounded-xl border border-slate-200 bg-white p-1 shadow-sm">
                                 {RANGES.map((item) => (
                                     <button
@@ -127,13 +147,13 @@ export function History({ defaultRange = '7d' }: HistoryProps) {
 
                         {error && (
                             <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-700">
-                <span className="flex items-center gap-2">
-                  <AlertTriangle className="h-4 w-4 shrink-0" />
-                    {error}
-                </span>
+                                <span className="flex items-center gap-2">
+                                    <AlertTriangle className="h-4 w-4 shrink-0" />
+                                    {error}
+                                </span>
                                 <button
                                     type="button"
-                                    onClick={loadHistory}
+                                    onClick={() => void loadHistory()}
                                     className="inline-flex items-center gap-1.5 rounded-lg border border-rose-300 bg-white px-3 py-1 text-xs font-semibold text-rose-700 hover:bg-rose-50"
                                 >
                                     <RefreshCw className="h-3.5 w-3.5" />

@@ -1,37 +1,41 @@
 import { useCallback, useEffect, useState } from 'react';
 import { RefreshCw, ServerOff } from 'lucide-react';
 import { ApiError, api } from '../api/client';
-import { ApiKeyPrompt } from '../components/ApiKeyPrompt';
 import { AppHeader } from '../components/AppHeader';
+import { LoginForm } from '../components/LoginForm';
 import { StationCard } from '../components/StationCard';
 import { useAuth } from '../context/AuthContext';
 import type { Station } from '../types/atmodesq';
 
 type StationFilter = 'ALL' | 'ONLINE' | 'OFFLINE';
 
+const SESSION_EXPIRED_MESSAGE =
+    'Přihlášení vypršelo. Přihlaste se prosím znovu.';
+
 interface StationsProps {
     initialFilter?: StationFilter;
 }
 
 export function Stations({ initialFilter = 'ALL' }: StationsProps) {
-    const { apiKey, userRole, isAuthenticated } = useAuth();
+    const { token, userRole, isAuthenticated, isAuthLoading, logout } = useAuth();
     const [stations, setStations] = useState<Station[]>([]);
     const [filter, setFilter] = useState<StationFilter>(initialFilter);
     const [loading, setLoading] = useState(false);
     const [error, setError] = useState<string | null>(null);
-    const [unauthorized, setUnauthorized] = useState(false);
+    const [sessionExpired, setSessionExpired] = useState(false);
 
     const loadStations = useCallback(async () => {
-        if (!apiKey) return;
+        if (isAuthLoading || sessionExpired || !token) return;
         setLoading(true);
         setError(null);
-        setUnauthorized(false);
         try {
-            const res = await api.getStations(apiKey);
+            const res = await api.getStations(token);
             setStations(res.stations);
         } catch (err) {
             if (err instanceof ApiError && err.status === 401) {
-                setUnauthorized(true);
+                setStations([]);
+                setSessionExpired(true);
+                logout();
             } else {
                 setError(
                     err instanceof Error ? err.message : 'Nepodařilo se načíst stanice.'
@@ -40,29 +44,44 @@ export function Stations({ initialFilter = 'ALL' }: StationsProps) {
         } finally {
             setLoading(false);
         }
-    }, [apiKey]);
+    }, [isAuthLoading, sessionExpired, token, logout]);
 
     useEffect(() => {
-        loadStations();
+        void loadStations();
     }, [loadStations]);
 
     const filteredStations = stations.filter((s) =>
         filter === 'ALL' ? true : s.status === filter
     );
 
+    if (isAuthLoading) {
+        return (
+            <div className="min-h-screen bg-slate-50">
+                <div className="h-16 animate-pulse border-b border-slate-800 bg-slate-900" />
+                <main className="mx-auto max-w-7xl px-4 py-8 sm:px-6">
+                    <div className="mb-6 h-10 w-64 animate-pulse rounded-xl bg-slate-200" />
+                    <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+                        {[0, 1, 2].map((n) => (
+                            <div
+                                key={n}
+                                className="h-44 animate-pulse rounded-2xl border border-slate-200 bg-white"
+                            />
+                        ))}
+                    </div>
+                </main>
+            </div>
+        );
+    }
+
     return (
         <div className="min-h-screen bg-slate-50">
             <AppHeader userRole={userRole} />
 
             <main className="mx-auto max-w-7xl px-4 py-8 sm:px-6">
-                {!isAuthenticated || unauthorized ? (
-                    <ApiKeyPrompt
-                        message={
-                            unauthorized
-                                ? 'Zadaný API klíč byl zamítnut (401 Unauthorized). Zkontroluj ho prosím.'
-                                : undefined
-                        }
-                        onSuccess={loadStations}
+                {!isAuthenticated || sessionExpired ? (
+                    <LoginForm
+                        message={sessionExpired ? SESSION_EXPIRED_MESSAGE : undefined}
+                        onSuccess={() => setSessionExpired(false)}
                     />
                 ) : (
                     <>
@@ -97,7 +116,7 @@ export function Stations({ initialFilter = 'ALL' }: StationsProps) {
 
                                 <button
                                     type="button"
-                                    onClick={loadStations}
+                                    onClick={() => void loadStations()}
                                     disabled={loading}
                                     className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
                                 >

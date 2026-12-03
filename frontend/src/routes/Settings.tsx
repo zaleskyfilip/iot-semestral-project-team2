@@ -6,11 +6,12 @@ import {
     CheckCircle2,
     Lightbulb,
     ShieldAlert,
+    Timer,
 } from 'lucide-react';
 import { ApiError, api } from '../api/client';
-import { ApiKeyPrompt } from '../components/ApiKeyPrompt';
 import { AppHeader } from '../components/AppHeader';
 import { ConfigForm, type SyncStatus } from '../components/ConfigForm';
+import { LoginForm } from '../components/LoginForm';
 import { useAuth } from '../context/AuthContext';
 import type {
     ConnectionStatus,
@@ -18,74 +19,220 @@ import type {
     UpdateConfigPayload,
 } from '../types/atmodesq';
 
+const SESSION_EXPIRED_MESSAGE =
+    'Přihlášení vypršelo. Přihlaste se prosím znovu.';
+const SYNC_POLL_MS = 5000;
+
+interface SyncInfo {
+    configVersion: number;
+    confirmedConfigVersion: number;
+    serviceModeUntil: string | null;
+}
+
+function toSyncInfo(config: DeviceConfig): SyncInfo {
+    return {
+        configVersion: config.configVersion,
+        confirmedConfigVersion: config.confirmedConfigVersion,
+        serviceModeUntil: config.serviceModeUntil,
+    };
+}
+
+function mergeSyncInfo(prev: SyncInfo | null, next: SyncInfo): SyncInfo {
+    if (!prev) return next;
+    if (next.configVersion > prev.configVersion) return next;
+    if (next.configVersion < prev.configVersion) return prev;
+    if (next.confirmedConfigVersion < prev.confirmedConfigVersion) return prev;
+    return next;
+}
+
+function syncStatusFrom(info: SyncInfo | null): SyncStatus {
+    if (!info) return 'IDLE';
+    return info.confirmedConfigVersion >= info.configVersion
+        ? 'CONFIRMED'
+        : 'PENDING_STATION';
+}
+
+function formatDemoUntil(iso: string | null): string | null {
+    if (!iso) return null;
+    const until = new Date(iso);
+    const time = until.getTime();
+    if (Number.isNaN(time) || time <= Date.now()) return null;
+    const hours = String(until.getHours()).padStart(2, '0');
+    const minutes = String(until.getMinutes()).padStart(2, '0');
+    return `${hours}:${minutes}`;
+}
+
+function SettingsSkeleton() {
+    return (
+        <div className="space-y-4">
+            <div className="h-24 animate-pulse rounded-2xl border border-slate-200 bg-white" />
+            <div className="grid gap-6 lg:grid-cols-3">
+                <div className="h-80 animate-pulse rounded-2xl border border-slate-200 bg-white" />
+                <div className="h-80 animate-pulse rounded-2xl border border-slate-200 bg-white" />
+                <div className="h-80 animate-pulse rounded-2xl border border-slate-200 bg-white" />
+            </div>
+        </div>
+    );
+}
+
 export function Settings() {
     const { stationId = '' } = useParams<{ stationId: string }>();
-    const { apiKey, userRole, isAuthenticated } = useAuth();
+    const { token, userRole, isAuthenticated, isAuthLoading, logout } = useAuth();
 
     const [stationName, setStationName] = useState('');
     const [connectionStatus, setConnectionStatus] =
         useState<ConnectionStatus | null>(null);
-    const [config, setConfig] = useState<DeviceConfig | null>(null);
+    const [initialConfig, setInitialConfig] = useState<DeviceConfig | null>(null);
+    const [syncInfo, setSyncInfo] = useState<SyncInfo | null>(null);
     const [loading, setLoading] = useState(true);
     const [isSaving, setIsSaving] = useState(false);
     const [isTesting, setIsTesting] = useState(false);
-    const [syncStatus, setSyncStatus] = useState<SyncStatus>('IDLE');
-    const [unauthorized, setUnauthorized] = useState(false);
+    const [hasSyncError, setHasSyncError] = useState(false);
+    const [sessionExpired, setSessionExpired] = useState(false);
     const [forbidden, setForbidden] = useState(false);
     const [error, setError] = useState<string | null>(null);
     const [actionMessage, setActionMessage] = useState<string | null>(null);
 
+    const applySyncInfo = useCallback((config: DeviceConfig) => {
+        setSyncInfo((prev) => mergeSyncInfo(prev, toSyncInfo(config)));
+    }, []);
+
     const loadConfig = useCallback(async () => {
-        if (!apiKey || !stationId || userRole !== 'ADMIN') return;
+        if (isAuthLoading || sessionExpired || !token || !stationId || userRole !== 'ADMIN') {
+            return;
+        }
         setLoading(true);
         setError(null);
-        setUnauthorized(false);
         setForbidden(false);
 
         try {
-            const [stationsRes, configRes] = await Promise.all([
-                api.getStations(apiKey).catch(() => null),
-                api.getDeviceConfig(apiKey, stationId),
+            const [stationsResult, configResult] = await Promise.allSettled([
+                api.getStations(token),
+                api.getDeviceConfig(token, stationId),
             ]);
 
-            const matched = stationsRes?.stations.find((s) => s.id === stationId);
-            if (matched) {
-                setStationName(matched.name);
-                setConnectionStatus(matched.status);
+            if (
+                stationsResult.status === 'rejected' &&
+                stationsResult.reason instanceof ApiError &&
+                stationsResult.reason.status === 401
+            ) {
+                setSessionExpired(true);
+                logout();
+                return;
+            }
+            if (
+                configResult.status === 'rejected' &&
+                configResult.reason instanceof ApiError &&
+                configResult.reason.status === 401
+            ) {
+                setSessionExpired(true);
+                logout();
+                return;
             }
 
-            setConfig(configRes);
-        } catch (err) {
-            if (err instanceof ApiError && err.status === 401) {
-                setUnauthorized(true);
-            } else if (err instanceof ApiError && err.status === 403) {
+            if (stationsResult.status === 'fulfilled') {
+                const matched = stationsResult.value.stations.find((s) => s.id === stationId);
+                if (matched) {
+                    setStationName(matched.name);
+                    setConnectionStatus(matched.status);
+                }
+            }
+
+            if (configResult.status === 'fulfilled') {
+                setInitialConfig(configResult.value);
+                applySyncInfo(configResult.value);
+            } else if (configResult.reason instanceof ApiError && configResult.reason.status === 403) {
                 setForbidden(true);
             } else {
+                const reason = configResult.reason;
                 setError(
-                    err instanceof Error
-                        ? err.message
+                    reason instanceof Error
+                        ? reason.message
                         : 'Nepodařilo se načíst konfiguraci stanice.'
                 );
             }
         } finally {
             setLoading(false);
         }
-    }, [apiKey, stationId, userRole]);
+    }, [isAuthLoading, sessionExpired, token, stationId, userRole, logout, applySyncInfo]);
 
     useEffect(() => {
-        loadConfig();
+        void loadConfig();
     }, [loadConfig]);
 
+    useEffect(() => {
+        if (
+            isAuthLoading ||
+            sessionExpired ||
+            !token ||
+            !stationId ||
+            userRole !== 'ADMIN' ||
+            forbidden
+        ) {
+            return;
+        }
+
+        let active = true;
+        let inFlight = false;
+        const id = window.setInterval(() => {
+            if (inFlight) return;
+            inFlight = true;
+            void (async () => {
+                try {
+                    const fresh = await api.getDeviceConfig(token, stationId);
+                    if (!active) return;
+                    applySyncInfo(fresh);
+                } catch (err) {
+                    if (!active) return;
+                    if (err instanceof ApiError && err.status === 401) {
+                        setSessionExpired(true);
+                        logout();
+                    } else if (err instanceof ApiError && err.status === 403) {
+                        setForbidden(true);
+                    }
+                } finally {
+                    inFlight = false;
+                }
+            })();
+        }, SYNC_POLL_MS);
+
+        return () => {
+            active = false;
+            window.clearInterval(id);
+        };
+    }, [
+        isAuthLoading,
+        sessionExpired,
+        token,
+        stationId,
+        userRole,
+        forbidden,
+        logout,
+        applySyncInfo,
+    ]);
+
+    const effectiveStatus = connectionStatus ?? 'OFFLINE';
+    const isOffline = effectiveStatus === 'OFFLINE';
+    const syncStatus: SyncStatus = hasSyncError ? 'ERROR' : syncStatusFrom(syncInfo);
+    const demoUntilLabel = formatDemoUntil(syncInfo?.serviceModeUntil ?? null);
+
     const handleSave = async (payload: UpdateConfigPayload) => {
+        if (!token || !stationId) return;
         setIsSaving(true);
         setError(null);
+        setHasSyncError(false);
         try {
-            await api.updateDeviceConfig(apiKey, payload);
-            const updated = await api.getDeviceConfig(apiKey, stationId);
-            setConfig(updated);
-            setSyncStatus('PENDING_STATION');
+            await api.updateDeviceConfig(token, payload);
+            const updated = await api.getDeviceConfig(token, stationId);
+            setInitialConfig(updated);
+            applySyncInfo(updated);
         } catch (err) {
-            setSyncStatus('ERROR');
+            if (err instanceof ApiError && err.status === 401) {
+                setSessionExpired(true);
+                logout();
+                return;
+            }
+            setHasSyncError(true);
             if (err instanceof ApiError && err.status === 403) {
                 setForbidden(true);
             } else {
@@ -99,17 +246,27 @@ export function Settings() {
     };
 
     const handleActuatorTest = async (action: 'TEST_LED' | 'TEST_BUZZER') => {
+        if (!token || !stationId) return;
         setIsTesting(true);
         setError(null);
         setActionMessage(null);
         try {
-            const res = await api.sendControlAction(apiKey, { stationId, action });
+            const res = await api.sendControlAction(token, { stationId, action });
             setActionMessage(
                 action === 'TEST_LED'
                     ? `Příkaz Test LED zařazen (ID: ${res.commandId}).`
                     : `Příkaz Test bzučáku zařazen (ID: ${res.commandId}).`
             );
         } catch (err) {
+            if (err instanceof ApiError && err.status === 401) {
+                setSessionExpired(true);
+                logout();
+                return;
+            }
+            if (err instanceof ApiError && err.status === 403) {
+                setForbidden(true);
+                return;
+            }
             setError(
                 err instanceof Error ? err.message : 'Odeslání testovacího příkazu selhalo.'
             );
@@ -118,27 +275,63 @@ export function Settings() {
         }
     };
 
-    const isOffline = connectionStatus === 'OFFLINE';
+    const handleEnableServiceMode = async () => {
+        if (!token || !stationId || isOffline || isTesting) return;
+        setIsTesting(true);
+        setError(null);
+        setActionMessage(null);
+        try {
+            const res = await api.sendControlAction(token, {
+                stationId,
+                action: 'ENABLE_SERVICE_MODE',
+            });
+            const fresh = await api.getDeviceConfig(token, stationId);
+            applySyncInfo(fresh);
+            setActionMessage(`Demo 60s mód byl zapnut (ID: ${res.commandId}).`);
+        } catch (err) {
+            if (err instanceof ApiError && err.status === 401) {
+                setSessionExpired(true);
+                logout();
+                return;
+            }
+            if (err instanceof ApiError && err.status === 403) {
+                setForbidden(true);
+                return;
+            }
+            setError(
+                err instanceof Error ? err.message : 'Zapnutí demo režimu selhalo.'
+            );
+        } finally {
+            setIsTesting(false);
+        }
+    };
+
+    if (isAuthLoading) {
+        return (
+            <div className="min-h-screen bg-slate-50">
+                <div className="h-16 animate-pulse border-b border-slate-800 bg-slate-900" />
+                <main className="mx-auto max-w-7xl px-4 py-6 sm:px-6">
+                    <SettingsSkeleton />
+                </main>
+            </div>
+        );
+    }
 
     return (
         <div className="min-h-screen bg-slate-50">
             <AppHeader
                 stationId={stationId}
                 stationName={stationName}
-                connectionStatus={connectionStatus}
-                operatingMode={config?.operatingMode ?? 'StandardOffice'}
+                connectionStatus={effectiveStatus}
+                operatingMode={initialConfig?.operatingMode ?? 'StandardOffice'}
                 userRole={userRole}
             />
 
             <main className="mx-auto max-w-7xl space-y-6 px-4 py-6 sm:px-6">
-                {!isAuthenticated || unauthorized ? (
-                    <ApiKeyPrompt
-                        message={
-                            unauthorized
-                                ? 'Chybějící nebo neplatný API klíč (401 Unauthorized).'
-                                : undefined
-                        }
-                        onSuccess={loadConfig}
+                {!isAuthenticated || sessionExpired ? (
+                    <LoginForm
+                        message={sessionExpired ? SESSION_EXPIRED_MESSAGE : undefined}
+                        onSuccess={() => setSessionExpired(false)}
                     />
                 ) : userRole !== 'ADMIN' || forbidden ? (
                     <div className="mx-auto max-w-lg rounded-2xl border border-rose-200 bg-white p-8 text-center shadow-sm">
@@ -164,8 +357,8 @@ export function Settings() {
                                 Nastavení a rozvrh
                             </h1>
                             <p className="text-sm text-slate-500">
-                                Vzdálená konfigurace provozního režimu, maskování senzorů,
-                                prahů CO₂ a denního rozvrhu.
+                                Vzdálená konfigurace provozního režimu, maskování senzorů, prahů
+                                a denního rozvrhu.
                             </p>
                         </div>
 
@@ -176,25 +369,18 @@ export function Settings() {
                             </div>
                         )}
 
-                        {loading || !config ? (
-                            <div className="space-y-4">
-                                <div className="h-24 animate-pulse rounded-2xl border border-slate-200 bg-white" />
-                                <div className="grid gap-6 lg:grid-cols-3">
-                                    <div className="h-80 animate-pulse rounded-2xl border border-slate-200 bg-white" />
-                                    <div className="h-80 animate-pulse rounded-2xl border border-slate-200 bg-white" />
-                                    <div className="h-80 animate-pulse rounded-2xl border border-slate-200 bg-white" />
-                                </div>
-                            </div>
+                        {loading || !initialConfig ? (
+                            <SettingsSkeleton />
                         ) : (
                             <>
                                 <ConfigForm
-                                    initialConfig={config}
+                                    key={initialConfig.configVersion}
+                                    initialConfig={initialConfig}
                                     isSaving={isSaving}
                                     syncStatus={syncStatus}
                                     onSubmit={handleSave}
                                 />
 
-                                {/* ActuatorTestControls */}
                                 <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
                                     <div className="flex flex-wrap items-center justify-between gap-4">
                                         <div>
@@ -202,18 +388,26 @@ export function Settings() {
                                                 Test aktuátorů stanice
                                             </h2>
                                             <p className="text-xs text-slate-500">
-                                                Ověř funkčnost lokální RGB LED diody a bzučáku na
-                                                fyzické stanici.
+                                                Ověř funkčnost lokální RGB LED diody a bzučáku, nebo
+                                                zapni Demo 60s mód.
                                                 {isOffline &&
                                                     ' (Stanice je OFFLINE — testy jsou dočasně zakázány.)'}
                                             </p>
+                                            {demoUntilLabel && (
+                                                <p className="mt-2">
+                                                    <span className="inline-flex items-center gap-1.5 rounded-full bg-amber-50 px-2.5 py-1 text-xs font-semibold text-amber-800 ring-1 ring-amber-200">
+                                                        <Timer className="h-3.5 w-3.5" />
+                                                        Demo 60s aktivní do {demoUntilLabel}
+                                                    </span>
+                                                </p>
+                                            )}
                                         </div>
 
                                         <div className="flex flex-wrap items-center gap-2">
                                             <button
                                                 type="button"
                                                 disabled={isOffline || isTesting}
-                                                onClick={() => handleActuatorTest('TEST_LED')}
+                                                onClick={() => void handleActuatorTest('TEST_LED')}
                                                 className="inline-flex items-center gap-2 rounded-xl border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-800 transition hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50"
                                             >
                                                 <Lightbulb className="h-4 w-4 text-amber-500" />
@@ -222,11 +416,20 @@ export function Settings() {
                                             <button
                                                 type="button"
                                                 disabled={isOffline || isTesting}
-                                                onClick={() => handleActuatorTest('TEST_BUZZER')}
+                                                onClick={() => void handleActuatorTest('TEST_BUZZER')}
                                                 className="inline-flex items-center gap-2 rounded-xl border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-800 transition hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50"
                                             >
                                                 <Bell className="h-4 w-4 text-sky-500" />
                                                 Test bzučáku
+                                            </button>
+                                            <button
+                                                type="button"
+                                                disabled={isOffline || isTesting}
+                                                onClick={() => void handleEnableServiceMode()}
+                                                className="inline-flex items-center gap-2 rounded-xl border border-amber-300 bg-amber-50 px-4 py-2 text-sm font-medium text-amber-900 transition hover:bg-amber-100 disabled:cursor-not-allowed disabled:opacity-50"
+                                            >
+                                                <Timer className="h-4 w-4" />
+                                                Demo 60s mód
                                             </button>
                                         </div>
                                     </div>
