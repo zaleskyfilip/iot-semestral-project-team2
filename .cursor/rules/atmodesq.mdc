@@ -1,0 +1,30 @@
+---
+description: Atmodesq SSOT v3.7 — tvrdé hardwarové, API a architektonické konstanty
+globs:
+alwaysApply: true
+---
+# Atmodesq SSOT v3.7 (FINAL LOCKED)
+- Repo: `backend/` (Express 5 + PG 18, plain SQL `pg`), `frontend/` (React 19 + TS + Vite 8 + Tailwind v4 + Recharts 3), `gateway/` (PlatformIO C++ pro M5Stack AirQ v1.1).
+- Kontrakt `/api/v1` výhradně v `camelCase`. Žádná oddělená Gateway/Node-RED.
+
+## Backend pravidla
+- Auth: `USER`/`ADMIN` výhradně přes `POST /api/v1/auth/login` (scryptSync + timingSafeEqual proti `app_user`) -> JWT `Authorization: Bearer` + `GET /api/v1/auth/me`. `x-api-key` (`API_KEY_EDGE`) výhradně pro `EDGE`. `jwt.verify()` vždy v `try/catch` -> HTTP 401.
+- `station-dao.js`: `OFFLINE` timeout = `12 minutes` (nikoliv 5), vracet `last_battery_pct AS "batteryPct"`.
+- `app.js`: globální `rateLimit` 600 req/min/IP + 20 req/min/IP na `/api/v1/auth/login`. `server.js`: bind na `process.env.HOST || '0.0.0.0'`.
+- `evaluate.js`: mode-aware (`mode` předán z `buildRecord`), `NightMode` inverzní světlo (`<10 OK`, `10-49 WARN`, `>=50 CRIT`), české `INSIGHT_TEXTS` (vč. `light.high` a `nox.high`), tolerance `null` a `DISABLED` (`IGNORED`), `lightCrit < lightWarn`.
+- Piggybacking: `POST /telemetry`, `POST /telemetry/batch` i `GET /control/pending?configVersion=X` (striktní regex `/^\d+$/`, aktualizuje `confirmed_config_version` + `touchLastSeen`) vrací `configChanged`, `config` (vč. `serviceModeRemainingSec`), `commands`.
+- Migrace `004_ssot_v3_upgrade.sql`: `ALTER DOMAIN sensor_mask` (`DISABLED`), `ENABLE_SERVICE_MODE`, `app_user`, `nox`/`nox_state`, `battery_pct`, `trigger`, `last_battery_pct`, `co2_vent_ok`, `lux_min`, `send_interval_sec`, `service_mode_until`, `timezone_offset_min`, `config_version`, `confirmed_config_version`, `DROP NOT NULL` na senzorových sloupcích, index `idx_device_command_pending`. Smazat prázdný `backend/src/db/schema.js`.
+
+## Frontend pravidla
+- `client.ts`: `import.meta.env.VITE_API_URL ?? '/api/v1'`, hlavička `Authorization: Bearer`.
+- `AuthContext.tsx` + `LoginForm.tsx`: klíč `atmodesq_jwt_token`, ověření role přes `/auth/me` + `isAuthLoading: boolean`, žádný `DEV_PRESETS` v produkci (quick-fill jen pod `import.meta.env.DEV`).
+- `Dashboard.tsx`: `activeMode = config?.operatingMode ?? current?.mode` + živý badge při rozdílu; force-refresh `getDeviceConfig()` po `SET_MODE`; 15s polling jen pro `getCurrentDashboard()`, 60s pro `stations`/`config`/`history`; `trend15m` guard <= 20 min; `OFFLINE` fallback; `useRef` toast.
+- `Settings.tsx` / `ConfigForm.tsx`: oddělený `syncInfo` (5s polling nepřepisuje rozpracovaný formulář), `OFFLINE` fallback, 3-stavové masky vč. `DISABLED`, `nox`, `co2VentOk`, `luxMin`, validace `from !== to`, tlačítko Demo 60s (`ENABLE_SERVICE_MODE`).
+- `SensorCard.tsx`: neutrální barva šipek (`text-slate-500`). `TelemetryChartGroup.tsx`: oddělit osu `PM2.5` od `VOC` + přidat `NOx`. `atmodesq.ts`: nullable `value` a `scores`.
+
+## Firmware (`gateway/`) pravidla
+- M5Stack AirQ v1.1 (ESP32-S3FN8, 8 MB Flash DIO, BEZ PSRAM). `platform = espressif32@6.9.0`.
+- Externí senzor je **ENV III** (SHT30 `0x44`, QMP6988 `0x70`) + **BH1750** (`0x23`) na pasivním Grove Hubu (NIKOLIV ENV IV / PaHub).
+- Přesné pořadí `setup()`: `GPIO46 HIGH` + `GPIO10 LOW` + `delay(100)` -> `M5.begin(cfg)` s `cfg.internal_rtc = false` -> `M5.In_I2C.release()` -> `Wire.begin(11,12,50000)` (`0x51` BM8563, `0x62` SCD40, `0x69` SEN55) + `Wire1.begin(13,15,50000)` (`0x23`, `0x44`, `0x70`) -> `SCD40 stopPeriodicMeasurement()` + `delay(500)` + `startPeriodicMeasurement()` -> `analogSetPinAttenuation(14, ADC_11db)`.
+- E-Ink výhradně 1-bit (`setColorDepth(1)`). RGB LED přes FastLED: `GPIO38` power + `GPIO21` data (`GRB`). Bzučák `GPIO9`. `BTN.B` = `GPIO8`.
+- Zákaz `NaN` v JSON (posílat `null`), RTC guard `>= 1700000000`, binární LittleFS `/offline.bin` (500 záznamů + `uint8_t validMask`, batch po 20). Adaptivní uplink: 300s Normal / 60s Service / Delta push; 2s potvrzení přes `GET /control/pending?configVersion=NEW`.
