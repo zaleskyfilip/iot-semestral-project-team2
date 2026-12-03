@@ -31,6 +31,12 @@ function checkValue(rule, value, keyPath, result) {
     return;
   }
 
+  if (value === null) {
+    if (rule.nullable) return;
+    result.invalidTypes[keyPath] = `Expected type '${rule.type}'.`;
+    return;
+  }
+
   if (typeOf(value) !== rule.type) {
     result.invalidTypes[keyPath] = `Expected type '${rule.type}'.`;
     return;
@@ -50,6 +56,9 @@ function checkValue(rule, value, keyPath, result) {
   }
   if (rule.min !== undefined && value < rule.min) {
     result.invalidValues[keyPath] = `Expected at least ${rule.min}.`;
+  }
+  if (rule.max !== undefined && value > rule.max) {
+    result.invalidValues[keyPath] = `Expected at most ${rule.max}.`;
   }
   if (rule.enum && !rule.enum.includes(value)) {
     result.invalidValues[keyPath] = `Expected one of: ${rule.enum.join(', ')}.`;

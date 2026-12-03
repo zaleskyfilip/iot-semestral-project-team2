@@ -13,6 +13,7 @@ function toTelemetry(row) {
       humidity: row.humidity,
       light: row.light,
       pressure: row.pressure,
+      nox: row.nox,
     },
     states: {
       co2: row.co2_state,
@@ -22,12 +23,15 @@ function toTelemetry(row) {
       humidity: row.humidity_state,
       light: row.light_state,
       pressure: row.pressure_state,
+      nox: row.nox_state,
     },
     scores: {
       focusReadiness: row.focus_readiness,
       healthComfort: row.health_comfort,
     },
     insights: row.insights,
+    batteryPct: row.battery_pct,
+    trigger: row.trigger,
   };
 }
 
@@ -36,22 +40,28 @@ async function create(t, db = pool) {
   const { rows } = await db.query(
     `INSERT INTO telemetry (
        station_id, measured_at, mode,
-       co2, voc, pm25, temperature, humidity, light, pressure,
+       co2, voc, pm25, temperature, humidity, light, pressure, nox,
        co2_state, voc_state, pm25_state, temperature_state,
-       humidity_state, light_state, pressure_state,
-       focus_readiness, health_comfort, insights
+       humidity_state, light_state, pressure_state, nox_state,
+       focus_readiness, health_comfort, insights,
+       battery_pct, trigger
      )
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10,
-             $11, $12, $13, $14, $15, $16, $17, $18, $19, $20)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11,
+             $12, $13, $14, $15, $16, $17, $18, $19,
+             $20, $21, $22, $23, $24)
      ON CONFLICT (station_id, measured_at) DO NOTHING
      RETURNING id`,
     [
       t.stationId, t.timestamp, t.mode,
       t.measurements.co2, t.measurements.voc, t.measurements.pm25, t.measurements.temperature,
       t.measurements.humidity, t.measurements.light, t.measurements.pressure,
+      t.measurements.nox ?? null,
       t.states.co2, t.states.voc, t.states.pm25, t.states.temperature,
       t.states.humidity, t.states.light, t.states.pressure,
+      t.states.nox ?? null,
       t.scores.focusReadiness, t.scores.healthComfort, t.insights,
+      t.batteryPct ?? null,
+      t.trigger ?? 'periodic',
     ]
   );
   return rows[0] ?? null;
@@ -104,6 +114,7 @@ async function getSeries(stationId, from, bucket) {
        ROUND(AVG(humidity)::numeric, 1)::float8    AS humidity,
        ROUND(AVG(light)::numeric, 1)::float8       AS light,
        ROUND(AVG(pressure)::numeric, 1)::float8    AS pressure,
+       ROUND(AVG(nox)::numeric, 1)::float8         AS nox,
        ROUND(AVG(focus_readiness))::int            AS "focusReadiness",
        ROUND(AVG(health_comfort))::int             AS "healthComfort"
      FROM telemetry

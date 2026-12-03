@@ -1,6 +1,6 @@
 const { MODES } = require('./telemetry-schemas');
 
-const ACTIONS = ['SET_MODE', 'TEST_LED', 'TEST_BUZZER'];
+const ACTIONS = ['SET_MODE', 'TEST_LED', 'TEST_BUZZER', 'ENABLE_SERVICE_MODE'];
 
 // POST /api/control/action
 const actionSchema = {
@@ -18,6 +18,7 @@ const actionSchema = {
 // GET /api/control/pending
 const pendingSchema = {
   stationId: { type: 'string', required: true, format: 'uuid' },
+  configVersion: { type: 'string', required: false },
 };
 
 module.exports = { actionSchema, pendingSchema };

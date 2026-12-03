@@ -1,6 +1,7 @@
 const { pool } = require('../db');
 const stationDao = require('../dao/station-dao');
 const deviceConfigDao = require('../dao/device-config-dao');
+const deviceCommandDao = require('../dao/device-command-dao');
 const telemetryDao = require('../dao/telemetry-dao');
 const { evaluateTelemetry } = require('./evaluate');
 const { validateInput } = require('../validation/validate');
@@ -22,23 +23,53 @@ async function loadConfig(stationId) {
 
 // Evaluates one measurement and builds the complete record to save
 function buildRecord(stationId, record, config) {
-  const { states, scores, insights } = evaluateTelemetry(record.measurements, config);
+  const mode = record.mode ?? config.operatingMode;
+  const { states, scores, insights } = evaluateTelemetry(record.measurements, config, mode);
   return {
     stationId,
     timestamp: record.timestamp,
-    mode: record.mode ?? config.operatingMode, 
+    mode,
     measurements: record.measurements,
     states,
     scores,
     insights,
+    batteryPct: record.batteryPct ?? null,
+    trigger: record.trigger ?? 'periodic',
   };
 }
 
+// Newest battery reading that was actually sent. Null leaves the stored value.
+function newestBatteryPct(records) {
+  let best = null;
+  let bestTs = -Infinity;
+  for (const record of records) {
+    if (record.batteryPct == null) continue;
+    const ts = Date.parse(record.timestamp);
+    if (ts >= bestTs) {
+      bestTs = ts;
+      best = record.batteryPct;
+    }
+  }
+  return best;
+}
+
+async function acknowledgeUplink(stationId, config, input, batteryPct) {
+  if (typeof input.configVersion === 'number') {
+    await deviceConfigDao.confirmConfigVersion(stationId, input.configVersion);
+  }
+  await stationDao.touchLastSeen(stationId, batteryPct ?? null);
+  const commands = await deviceCommandDao.takePending(stationId);
+  const configChanged =
+    input.configVersion === undefined || input.configVersion !== config.configVersion;
+  const uplink = { configChanged, commands };
+  if (configChanged) {
+    uplink.config = deviceConfigDao.toDownlinkConfig(config);
+  }
+  return uplink;
+}
 
 async function receive(input) {
-
   const warnings = validateInput(input, receiveSchema);
-
   const config = await loadConfig(input.stationId);
 
   const record = buildRecord(input.stationId, input, config);
@@ -52,9 +83,14 @@ async function receive(input) {
     });
   }
 
- await stationDao.touchLastSeen(input.stationId);
+  const uplink = await acknowledgeUplink(
+    input.stationId,
+    config,
+    input,
+    input.batteryPct ?? null
+  );
 
-  const output = { status: 'OK', telemetryId: saved ? saved.id : null };
+  const output = { status: 'OK', telemetryId: saved ? saved.id : null, ...uplink };
   if (warnings.length > 0) {
     output.warnings = warnings;
   }
@@ -62,9 +98,7 @@ async function receive(input) {
 }
 
 async function receiveBatch(input) {
-
   const warnings = validateInput(input, batchSchema);
-
   const config = await loadConfig(input.stationId);
 
   const records = input.records.map((record) => buildRecord(input.stationId, record, config));
@@ -94,9 +128,14 @@ async function receiveBatch(input) {
     });
   }
 
-  await stationDao.touchLastSeen(input.stationId);
+  const uplink = await acknowledgeUplink(
+    input.stationId,
+    config,
+    input,
+    newestBatteryPct(input.records)
+  );
 
-  const output = { status: 'OK', savedCount };
+  const output = { status: 'OK', savedCount, ...uplink };
   if (warnings.length > 0) {
     output.warnings = warnings;
   }
@@ -110,7 +149,6 @@ const RANGES = {
 };
 
 async function getHistory(input) {
-
   const warnings = validateInput(input, historySchema);
 
   const range = input.range ?? '24h';
@@ -126,7 +164,6 @@ async function getHistory(input) {
   const from = new Date(Date.now() - hours * 60 * 60 * 1000);
 
   const kpi = await telemetryDao.getKpis(input.stationId, from);
-
   const series = await telemetryDao.getSeries(input.stationId, from, bucket);
 
   const output = { stationId: input.stationId, range, kpi, series };
