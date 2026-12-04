@@ -1,18 +1,33 @@
+const sensor = { type: 'number', required: true, nullable: true };
+
 const measurements = {
   type: 'object',
   required: true,
   properties: {
-    co2: { type: 'number', required: true },
-    voc: { type: 'number', required: true },
-    pm25: { type: 'number', required: true },
-    temperature: { type: 'number', required: true },
-    humidity: { type: 'number', required: true },
-    light: { type: 'number', required: true },
-    pressure: { type: 'number', required: true },
+    co2: sensor,
+    voc: sensor,
+    pm25: sensor,
+    temperature: sensor,
+    humidity: sensor,
+    light: sensor,
+    pressure: sensor,
+    nox: sensor,
   },
 };
 
 const MODES = ['DeepFocus', 'StandardOffice', 'VentilationAssist', 'NightMode'];
+const TRIGGERS = ['periodic', 'service', 'delta', 'offline_sync'];
+
+const trigger = { type: 'string', required: false, enum: TRIGGERS };
+const configVersion = { type: 'number', required: false, integer: true, min: 0 };
+const batteryPct = {
+  type: 'number',
+  required: false,
+  integer: true,
+  min: 0,
+  max: 100,
+  nullable: true,
+};
 
 // POST /api/telemetry
 const receiveSchema = {
@@ -20,11 +35,15 @@ const receiveSchema = {
   timestamp: { type: 'string', required: true, format: 'date-time' },
   mode: { type: 'string', required: false, enum: MODES },
   measurements,
+  trigger,
+  configVersion,
+  batteryPct,
 };
 
 // POST /api/telemetry/batch
 const batchSchema = {
   stationId: { type: 'string', required: true, format: 'uuid' },
+  configVersion,
   records: {
     type: 'array',
     required: true,
@@ -36,6 +55,8 @@ const batchSchema = {
         timestamp: { type: 'string', required: true, format: 'date-time' },
         mode: { type: 'string', required: false, enum: MODES },
         measurements,
+        trigger,
+        batteryPct,
       },
     },
   },

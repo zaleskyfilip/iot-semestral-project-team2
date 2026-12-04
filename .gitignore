@@ -6,3 +6,6 @@ venv/
 *.pyc
 .DS_Store
 Thumbs.db
+gateway/include/secrets.h
+*.local
+repomix-output.xml

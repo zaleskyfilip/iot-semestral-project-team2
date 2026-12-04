@@ -37,6 +37,8 @@ async function getCurrent(input) {
     mode: latest.mode,
     connectionStatus: station.status,
     lastUpdate: latest.timestamp,
+    batteryPct: latest.batteryPct ?? station.batteryPct ?? null,
+    trigger: latest.trigger ?? 'periodic',
     scores: latest.scores,
     metrics,
     insights: latest.insights,

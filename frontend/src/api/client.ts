@@ -1,8 +1,11 @@
 import type {
+    AuthMeResponse,
     ControlActionPayload,
     ControlActionResponse,
     DashboardCurrentResponse,
     DeviceConfig,
+    LoginPayload,
+    LoginResponse,
     StationsResponse,
     TelemetryHistoryResponse,
     TimeRange,
@@ -10,7 +13,7 @@ import type {
     UpdateConfigResponse,
 } from '../types/atmodesq';
 
-const API_BASE = '/api/v1';
+const API_BASE = import.meta.env.VITE_API_URL ?? '/api/v1';
 
 export class ApiError extends Error {
     status: number;
@@ -28,12 +31,12 @@ export class ApiError extends Error {
 
 async function request<T>(
     path: string,
-    apiKey: string,
+    token: string,
     init: RequestInit = {}
 ): Promise<T> {
     const headers = new Headers(init.headers);
-    if (apiKey) {
-        headers.set('x-api-key', apiKey);
+    if (token) {
+        headers.set('Authorization', `Bearer ${token}`);
     }
     if (init.body && !headers.has('Content-Type')) {
         headers.set('Content-Type', 'application/json');
@@ -56,40 +59,51 @@ async function request<T>(
 }
 
 export const api = {
-    getStations(apiKey: string) {
-        return request<StationsResponse>('/stations', apiKey);
+    login(payload: LoginPayload) {
+        return request<LoginResponse>('/auth/login', '', {
+            method: 'POST',
+            body: JSON.stringify(payload),
+        });
     },
 
-    getCurrentDashboard(apiKey: string, stationId: string) {
+    getMe(token: string) {
+        return request<AuthMeResponse>('/auth/me', token);
+    },
+
+    getStations(token: string) {
+        return request<StationsResponse>('/stations', token);
+    },
+
+    getCurrentDashboard(token: string, stationId: string) {
         const params = new URLSearchParams({ stationId });
         return request<DashboardCurrentResponse>(
             `/dashboard/current?${params.toString()}`,
-            apiKey
+            token
         );
     },
 
-    getTelemetryHistory(apiKey: string, stationId: string, range: TimeRange) {
+    getTelemetryHistory(token: string, stationId: string, range: TimeRange) {
         const params = new URLSearchParams({ stationId, range });
         return request<TelemetryHistoryResponse>(
             `/telemetry/history?${params.toString()}`,
-            apiKey
+            token
         );
     },
 
-    getDeviceConfig(apiKey: string, stationId: string) {
+    getDeviceConfig(token: string, stationId: string) {
         const params = new URLSearchParams({ stationId });
-        return request<DeviceConfig>(`/config?${params.toString()}`, apiKey);
+        return request<DeviceConfig>(`/config?${params.toString()}`, token);
     },
 
-    updateDeviceConfig(apiKey: string, payload: UpdateConfigPayload) {
-        return request<UpdateConfigResponse>('/config', apiKey, {
+    updateDeviceConfig(token: string, payload: UpdateConfigPayload) {
+        return request<UpdateConfigResponse>('/config', token, {
             method: 'PUT',
             body: JSON.stringify(payload),
         });
     },
 
-    sendControlAction(apiKey: string, payload: ControlActionPayload) {
-        return request<ControlActionResponse>('/control/action', apiKey, {
+    sendControlAction(token: string, payload: ControlActionPayload) {
+        return request<ControlActionResponse>('/control/action', token, {
             method: 'POST',
             body: JSON.stringify(payload),
         });

@@ -21,13 +21,29 @@ if (process.env.CORS_ORIGIN) {
   app.use(cors({ origin: process.env.CORS_ORIGIN }));
 }
 
-// Max 120 requests per minute per IP address
+// 600 requests per minute per IP. Edge uplink is not counted.
 app.use(
   rateLimit({
     windowMs: 60 * 1000,
-    limit: 120,
+    limit: 600,
     standardHeaders: 'draft-8',
     legacyHeaders: false,
+    skip: (req) => req.get('x-api-key') === process.env.API_KEY_EDGE,
+    handler: (req, res, next) => {
+      next(new AppError('tooManyRequests', 'Too many requests, try again later.', 429));
+    },
+  })
+);
+
+// 20 requests per minute per IP, only POST /api/v1/auth/login.
+app.use(
+  '/api/v1/auth/login',
+  rateLimit({
+    windowMs: 60 * 1000,
+    limit: 20,
+    standardHeaders: 'draft-8',
+    legacyHeaders: false,
+    skip: (req) => req.method !== 'POST',
     handler: (req, res, next) => {
       next(new AppError('tooManyRequests', 'Too many requests, try again later.', 429));
     },

@@ -1,6 +1,6 @@
 const { MODES } = require('./telemetry-schemas');
 
-const mask = { type: 'string', enum: ['ACTIVE', 'MONITOR_ONLY'] };
+const mask = { type: 'string', enum: ['ACTIVE', 'MONITOR_ONLY', 'DISABLED'] };
 const threshold = { type: 'number', integer: true, min: 1 };
 
 // GET /api/config
@@ -8,7 +8,7 @@ const getSchema = {
   stationId: { type: 'string', required: true, format: 'uuid' },
 };
 
-// PUT /api/config 
+// PUT /api/config
 const updateSchema = {
   stationId: { type: 'string', required: true, format: 'uuid' },
   operatingMode: { type: 'string', enum: MODES },
@@ -22,6 +22,7 @@ const updateSchema = {
       humidity: mask,
       light: mask,
       pressure: mask,
+      nox: mask,
     },
   },
   thresholds: {
@@ -29,6 +30,8 @@ const updateSchema = {
     properties: {
       co2Warn: threshold,
       co2Crit: threshold,
+      co2VentOk: { type: 'number', integer: true, min: 400 },
+      luxMin: { type: 'number', integer: true, min: 10 },
     },
   },
   schedule: {
@@ -43,6 +46,8 @@ const updateSchema = {
       },
     },
   },
+  sendIntervalSec: { type: 'number', integer: true, min: 30, max: 3600 },
+  timezoneOffsetMin: { type: 'number', integer: true, min: -720, max: 840 },
 };
 
 module.exports = { getSchema, updateSchema };

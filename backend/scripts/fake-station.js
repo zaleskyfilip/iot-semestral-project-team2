@@ -11,8 +11,19 @@ const headers = {
 };
 
 
-const room = { co2: 600, voc: 100, pm25: 6, temperature: 22, humidity: 45, light: 450, pressure: 1013 };
+const room = {
+  co2: 600,
+  voc: 100,
+  pm25: 6,
+  temperature: 22,
+  humidity: 45,
+  light: 450,
+  pressure: 1013,
+  nox: 8,
+};
 let mode = 'DeepFocus';
+let configVersion = 0;
+const batteryPct = 84;
 
 function noise(value, amount) {
   return value + (Math.random() - 0.5) * 2 * amount;
@@ -27,12 +38,15 @@ function nextMeasurement() {
   if (mode === 'VentilationAssist') {
     room.co2 -= 60;
     room.temperature -= 0.15;
-    if (room.co2 <= 600) mode = 'DeepFocus'; 
+    room.nox -= 1;
+    if (room.co2 <= 600) mode = 'DeepFocus';
   } else {
     room.co2 += 15;
     room.temperature += (22 - room.temperature) * 0.05;
-    if (room.co2 >= 1200) mode = 'VentilationAssist'; 
+    room.nox += 0.4;
+    if (room.co2 >= 1200) mode = 'VentilationAssist';
   }
+  room.nox = Math.max(1, room.nox);
 
   return {
     co2: Math.round(noise(room.co2, 10)),
@@ -42,7 +56,26 @@ function nextMeasurement() {
     humidity: round(noise(room.humidity, 1), 1),
     light: Math.round(noise(room.light, 30)),
     pressure: round(noise(room.pressure, 0.5), 1),
+    nox: Math.max(0, Math.round(noise(room.nox, 2))),
   };
+}
+
+function applyDownlink(data) {
+  if (data.configChanged && data.config) {
+    if (Number.isInteger(data.config.configVersion)) {
+      configVersion = data.config.configVersion;
+    }
+    if (data.config.operatingMode) {
+      mode = data.config.operatingMode;
+    }
+    console.log(`  config changed  v${configVersion}  mode ${mode}`);
+  }
+  for (const command of data.commands ?? []) {
+    console.log(`  received command: ${command.action}`, command.payload);
+    if (command.action === 'SET_MODE' && command.payload?.mode) {
+      mode = command.payload.mode;
+    }
+  }
 }
 
 
@@ -64,19 +97,21 @@ async function tick() {
   const timestamp = new Date().toISOString();
 
   try {
-    await call('POST', '/telemetry', { stationId: STATION_ID, timestamp, mode, measurements });
+    const data = await call('POST', '/telemetry', {
+      stationId: STATION_ID,
+      timestamp,
+      mode,
+      measurements,
+      trigger: 'periodic',
+      batteryPct,
+      configVersion,
+    });
     console.log(
       `${timestamp.slice(11, 19)}  sent  CO2 ${measurements.co2} ppm  ` +
-        `${measurements.temperature} °C  mode ${mode}`
+        `${measurements.temperature} °C  NOx ${measurements.nox}  ` +
+        `bat ${batteryPct}%  mode ${mode}`
     );
-
-    const { commands } = await call('GET', `/control/pending?stationId=${STATION_ID}`);
-    for (const command of commands) {
-      console.log(`  received command: ${command.action}`, command.payload);
-      if (command.action === 'SET_MODE') {
-        mode = command.payload.mode;
-      }
-    }
+    applyDownlink(data);
   } catch (err) {
     console.error('Error:', err.message);
   }
@@ -89,11 +124,22 @@ async function backfill() {
 
   for (let i = count; i > 0; i--) {
     const timestamp = new Date(Date.now() - i * STEP_MINUTES * 60 * 1000).toISOString();
-    records.push({ timestamp, mode, measurements: nextMeasurement() });
+    records.push({
+      timestamp,
+      mode,
+      measurements: nextMeasurement(),
+      trigger: 'offline_sync',
+      batteryPct,
+    });
   }
 
-  const result = await call('POST', '/telemetry/batch', { stationId: STATION_ID, records });
+  const result = await call('POST', '/telemetry/batch', {
+    stationId: STATION_ID,
+    configVersion,
+    records,
+  });
   console.log(`Backfill done: ${result.savedCount} of ${records.length} records saved.`);
+  applyDownlink(result);
 }
 
 

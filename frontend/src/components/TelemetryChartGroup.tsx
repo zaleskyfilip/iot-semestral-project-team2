@@ -47,7 +47,7 @@ export function TelemetryChartGroup({
     if (loading) {
         return (
             <div className="space-y-4">
-                {[1, 2, 3].map((n) => (
+                {[1, 2, 3, 4].map((n) => (
                     <div
                         key={n}
                         className="h-72 animate-pulse rounded-2xl border border-slate-200 bg-white p-5"
@@ -205,15 +205,13 @@ export function TelemetryChartGroup({
                 </div>
             </div>
 
-            {/* 3. Čistota vzduchu a tlak */}
+            {/* 3. Plyny a organické látky */}
             <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
                 <div className="mb-4">
                     <h3 className="text-base font-semibold text-slate-900">
-                        Čistota vzduchu a tlak
+                        Plyny a organické látky
                     </h3>
-                    <p className="text-xs text-slate-500">
-                        VOC (idx), PM₂.₅ (µg/m³) a atmosférický tlak (hPa)
-                    </p>
+                    <p className="text-xs text-slate-500">VOC (idx) a NOx (idx)</p>
                 </div>
                 <div className="h-72 w-full">
                     <ResponsiveContainer width="100%" height="100%">
@@ -226,13 +224,12 @@ export function TelemetryChartGroup({
                             />
                             <YAxis
                                 yAxisId="left"
-                                tick={{ fontSize: 11, fill: '#64748b' }}
+                                tick={{ fontSize: 11, fill: '#8b5cf6' }}
                             />
                             <YAxis
                                 yAxisId="right"
                                 orientation="right"
-                                domain={['auto', 'auto']}
-                                tick={{ fontSize: 11, fill: '#6366f1' }}
+                                tick={{ fontSize: 11, fill: '#0d9488' }}
                             />
                             <Tooltip labelFormatter={formatTooltipTime} />
                             <Legend wrapperStyle={{ fontSize: '12px' }} />
@@ -246,6 +243,52 @@ export function TelemetryChartGroup({
                                 dot={false}
                                 connectNulls
                             />
+                            <Line
+                                yAxisId="right"
+                                type="monotone"
+                                dataKey="nox"
+                                name="NOx (idx)"
+                                stroke="#0d9488"
+                                strokeWidth={2}
+                                dot={false}
+                                connectNulls
+                            />
+                        </LineChart>
+                    </ResponsiveContainer>
+                </div>
+            </div>
+
+            {/* 4. Prachové částice a tlak */}
+            <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+                <div className="mb-4">
+                    <h3 className="text-base font-semibold text-slate-900">
+                        Prachové částice a tlak
+                    </h3>
+                    <p className="text-xs text-slate-500">
+                        PM₂.₅ (µg/m³) a atmosférický tlak (hPa)
+                    </p>
+                </div>
+                <div className="h-72 w-full">
+                    <ResponsiveContainer width="100%" height="100%">
+                        <LineChart data={series}>
+                            <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
+                            <XAxis
+                                dataKey="timestamp"
+                                tickFormatter={(v) => formatAxisTime(String(v), range)}
+                                tick={{ fontSize: 11, fill: '#64748b' }}
+                            />
+                            <YAxis
+                                yAxisId="left"
+                                tick={{ fontSize: 11, fill: '#ec4899' }}
+                            />
+                            <YAxis
+                                yAxisId="right"
+                                orientation="right"
+                                domain={['auto', 'auto']}
+                                tick={{ fontSize: 11, fill: '#6366f1' }}
+                            />
+                            <Tooltip labelFormatter={formatTooltipTime} />
+                            <Legend wrapperStyle={{ fontSize: '12px' }} />
                             <Line
                                 yAxisId="left"
                                 type="monotone"

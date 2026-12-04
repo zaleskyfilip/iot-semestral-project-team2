@@ -1,15 +1,16 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useParams } from 'react-router-dom';
 import { AlertTriangle, CheckCircle2, WifiOff } from 'lucide-react';
 import { ApiError, api } from '../api/client';
-import { ApiKeyPrompt } from '../components/ApiKeyPrompt';
 import { AppHeader } from '../components/AppHeader';
+import { LoginForm } from '../components/LoginForm';
 import { ScoreGauge } from '../components/ScoreGauge';
 import { SensorCard } from '../components/SensorCard';
 import { SmartInsightsPanel } from '../components/SmartInsightsPanel';
 import { useAuth } from '../context/AuthContext';
 import {
     METRIC_LIST,
+    type ConnectionStatus,
     type DashboardCurrentResponse,
     type DeviceConfig,
     type MetricKey,
@@ -21,144 +22,299 @@ interface DashboardProps {
     refreshIntervalMs?: number;
 }
 
+const SESSION_EXPIRED_MESSAGE =
+    'Přihlášení vypršelo. Přihlaste se prosím znovu.';
+const SLOW_REFRESH_MS = 60_000;
+const TREND_MAX_GAP_MS = 20 * 60 * 1000;
+
+async function settleUnlessUnauthorized<T>(promise: Promise<T>): Promise<T | null> {
+    try {
+        return await promise;
+    } catch (err) {
+        if (err instanceof ApiError && err.status === 401) throw err;
+        return null;
+    }
+}
+
 export function Dashboard({ refreshIntervalMs = 15000 }: DashboardProps) {
     const { stationId = '' } = useParams<{ stationId: string }>();
-    const { apiKey, userRole, isAuthenticated } = useAuth();
+    const { token, userRole, isAuthenticated, isAuthLoading, logout } = useAuth();
 
     const [stationName, setStationName] = useState('');
     const [current, setCurrent] = useState<DashboardCurrentResponse | null>(null);
     const [config, setConfig] = useState<DeviceConfig | null>(null);
     const [recentSeries, setRecentSeries] = useState<TelemetryPoint[]>([]);
+    const [matchedStationStatus, setMatchedStationStatus] =
+        useState<ConnectionStatus | null>(null);
+    const [matchedStationBattery, setMatchedStationBattery] = useState<number | null>(
+        null
+    );
     const [loading, setLoading] = useState(true);
     const [noTelemetryYet, setNoTelemetryYet] = useState(false);
-    const [unauthorized, setUnauthorized] = useState(false);
+    const [sessionExpired, setSessionExpired] = useState(false);
     const [error, setError] = useState<string | null>(null);
     const [toast, setToast] = useState<string | null>(null);
+    const toastTimerRef = useRef<number | null>(null);
+    const configStampRef = useRef(0);
 
-    const showToast = (msg: string) => {
-        setToast(msg);
-        window.setTimeout(() => setToast(null), 3500);
+    const expireSession = useCallback(() => {
+        setSessionExpired(true);
+        setCurrent(null);
+        setConfig(null);
+        setRecentSeries([]);
+        setMatchedStationStatus(null);
+        setMatchedStationBattery(null);
+        setLoading(true);
+        logout();
+    }, [logout]);
+
+    const showToast = (message: string) => {
+        if (toastTimerRef.current !== null) {
+            window.clearTimeout(toastTimerRef.current);
+        }
+        setToast(message);
+        toastTimerRef.current = window.setTimeout(() => {
+            setToast(null);
+            toastTimerRef.current = null;
+        }, 3500);
     };
 
-    const fetchDashboard = useCallback(
-        async (isInitial = false) => {
-            if (!apiKey || !stationId) return;
-            if (isInitial) setLoading(true);
-            setError(null);
-            setUnauthorized(false);
-
-            try {
-                const [stationsRes, configRes, historyRes] = await Promise.all([
-                    api.getStations(apiKey).catch(() => null),
-                    api.getDeviceConfig(apiKey, stationId).catch(() => null),
-                    api.getTelemetryHistory(apiKey, stationId, '24h').catch(() => null),
-                ]);
-
-                const matchedStation = stationsRes?.stations.find(
-                    (s) => s.id === stationId
-                );
-                if (matchedStation) setStationName(matchedStation.name);
-                if (configRes) setConfig(configRes);
-                if (historyRes) setRecentSeries(historyRes.series);
-
-                try {
-                    const currentRes = await api.getCurrentDashboard(apiKey, stationId);
-                    setCurrent(currentRes);
-                    setNoTelemetryYet(false);
-                } catch (err) {
-                    if (err instanceof ApiError && err.code === 'telemetryNotFound') {
-                        setCurrent(null);
-                        setNoTelemetryYet(true);
-                    } else {
-                        throw err;
-                    }
-                }
-            } catch (err) {
-                if (err instanceof ApiError && err.status === 401) {
-                    setUnauthorized(true);
-                } else {
-                    setError(
-                        err instanceof Error
-                            ? err.message
-                            : 'Nepodařilo se načíst aktuální stav stanice.'
-                    );
-                }
-            } finally {
-                setLoading(false);
+    useEffect(() => {
+        return () => {
+            if (toastTimerRef.current !== null) {
+                window.clearTimeout(toastTimerRef.current);
             }
-        },
-        [apiKey, stationId]
-    );
+        };
+    }, []);
 
     useEffect(() => {
-        fetchDashboard(true);
-        const id = window.setInterval(() => fetchDashboard(false), refreshIntervalMs);
-        return () => window.clearInterval(id);
-    }, [fetchDashboard, refreshIntervalMs]);
+        if (isAuthLoading || sessionExpired || !token || !stationId) return;
+
+        let cancelled = false;
+        let initialCurrent = true;
+
+        const loadCurrent = async () => {
+            const isInitial = initialCurrent;
+            initialCurrent = false;
+            if (isInitial) setLoading(true);
+
+            try {
+                const currentRes = await api.getCurrentDashboard(token, stationId);
+                if (cancelled) return;
+                setCurrent(currentRes);
+                setNoTelemetryYet(false);
+                setError(null);
+            } catch (err) {
+                if (cancelled) return;
+                if (err instanceof ApiError && err.status === 401) {
+                    expireSession();
+                    return;
+                }
+                if (err instanceof ApiError && err.code === 'telemetryNotFound') {
+                    setCurrent(null);
+                    setNoTelemetryYet(true);
+                    setError(null);
+                    return;
+                }
+                setError(
+                    err instanceof Error
+                        ? err.message
+                        : 'Nepodařilo se načíst aktuální stav stanice.'
+                );
+            } finally {
+                if (isInitial && !cancelled) setLoading(false);
+            }
+        };
+
+        const loadSlow = async () => {
+            const stamp = configStampRef.current;
+            try {
+                const [stationsRes, configRes, historyRes] = await Promise.all([
+                    settleUnlessUnauthorized(api.getStations(token)),
+                    settleUnlessUnauthorized(api.getDeviceConfig(token, stationId)),
+                    settleUnlessUnauthorized(
+                        api.getTelemetryHistory(token, stationId, '24h')
+                    ),
+                ]);
+                if (cancelled) return;
+
+                if (stationsRes) {
+                    const matched = stationsRes.stations.find((s) => s.id === stationId);
+                    if (matched) {
+                        setStationName(matched.name);
+                        setMatchedStationStatus(matched.status);
+                        setMatchedStationBattery(matched.batteryPct ?? null);
+                    }
+                }
+                if (configRes && stamp === configStampRef.current) {
+                    setConfig(configRes);
+                }
+                if (historyRes) setRecentSeries(historyRes.series);
+            } catch (err) {
+                if (cancelled) return;
+                if (err instanceof ApiError && err.status === 401) {
+                    expireSession();
+                }
+            }
+        };
+
+        void loadCurrent();
+        void loadSlow();
+
+        const currentId = window.setInterval(() => {
+            void loadCurrent();
+        }, refreshIntervalMs);
+        const slowId = window.setInterval(() => {
+            void loadSlow();
+        }, SLOW_REFRESH_MS);
+
+        return () => {
+            cancelled = true;
+            window.clearInterval(currentId);
+            window.clearInterval(slowId);
+        };
+    }, [
+        isAuthLoading,
+        sessionExpired,
+        token,
+        stationId,
+        refreshIntervalMs,
+        expireSession,
+    ]);
 
     const handleModeChange = async (mode: OperatingMode) => {
+        if (!token || !stationId) return;
+        setError(null);
         try {
-            await api.sendControlAction(apiKey, {
+            await api.sendControlAction(token, {
                 stationId,
                 action: 'SET_MODE',
                 payload: { mode },
             });
+            configStampRef.current += 1;
+            const stamp = configStampRef.current;
+            setConfig((prev) => (prev ? { ...prev, operatingMode: mode } : prev));
+            try {
+                const fresh = await api.getDeviceConfig(token, stationId);
+                if (stamp === configStampRef.current) setConfig(fresh);
+            } catch (refreshErr) {
+                if (refreshErr instanceof ApiError && refreshErr.status === 401) {
+                    expireSession();
+                    return;
+                }
+            }
             showToast(`Příkaz pro přepnutí režimu na ${mode} byl zařazen.`);
-            await fetchDashboard(false);
         } catch (err) {
+            if (err instanceof ApiError && err.status === 401) {
+                expireSession();
+                return;
+            }
             setError(err instanceof Error ? err.message : 'Změna režimu selhala.');
         }
     };
 
     const handleTestAction = async (action: 'TEST_LED' | 'TEST_BUZZER') => {
+        if (!token || !stationId) return;
+        setError(null);
         try {
-            await api.sendControlAction(apiKey, { stationId, action });
+            await api.sendControlAction(token, { stationId, action });
             showToast(
                 action === 'TEST_LED'
                     ? 'Test RGB LED byl odeslán stanici.'
                     : 'Test bzučáku byl odeslán stanici.'
             );
         } catch (err) {
+            if (err instanceof ApiError && err.status === 401) {
+                expireSession();
+                return;
+            }
             setError(err instanceof Error ? err.message : 'Odeslání testu selhalo.');
         }
     };
 
     const getSparklineAndTrend = (key: MetricKey) => {
-        const values = recentSeries
-            .map((point) => point[key])
-            .filter((v): v is number => typeof v === 'number');
-        // 24h historie má 15min buckety -> 5 bodů ~ 1 hodina, poslední 2 body ~ 15 min trend
+        const points = recentSeries.filter((point) => {
+            const value = point[key];
+            return typeof value === 'number' && Number.isFinite(value);
+        });
+        const values = points.flatMap((point) => {
+            const value = point[key];
+            return typeof value === 'number' ? [value] : [];
+        });
         const sparkline1h = values.slice(-6);
-        const trend15m =
-            values.length >= 2
-                ? values[values.length - 1] - values[values.length - 2]
-                : null;
-        return { sparkline1h, trend15m };
+        if (points.length < 2) return { sparkline1h, trend15m: null };
+
+        const previous = points[points.length - 2];
+        const latest = points[points.length - 1];
+        const previousValue = previous[key];
+        const latestValue = latest[key];
+        const gap =
+            new Date(latest.timestamp).getTime() - new Date(previous.timestamp).getTime();
+        if (
+            typeof previousValue !== 'number' ||
+            typeof latestValue !== 'number' ||
+            !Number.isFinite(gap) ||
+            gap > TREND_MAX_GAP_MS
+        ) {
+            return { sparkline1h, trend15m: null };
+        }
+        return { sparkline1h, trend15m: latestValue - previousValue };
     };
 
-    const activeMode = current?.mode ?? config?.operatingMode ?? 'StandardOffice';
+    const activeMode = config?.operatingMode ?? current?.mode ?? 'StandardOffice';
+    const connectionStatus =
+        current?.connectionStatus ?? matchedStationStatus ?? 'OFFLINE';
+    const batteryPct = current?.batteryPct ?? matchedStationBattery ?? null;
+    const showOfflineBanner =
+        current?.connectionStatus === 'OFFLINE' ||
+        (current === null && matchedStationStatus === 'OFFLINE');
+    const canControl = isAuthenticated && !sessionExpired;
+
+    if (isAuthLoading) {
+        return (
+            <div className="min-h-screen bg-slate-50">
+                <div className="h-16 animate-pulse border-b border-slate-800 bg-slate-900" />
+                <main className="mx-auto max-w-7xl space-y-4 px-4 py-6 sm:px-6">
+                    <div className="grid gap-4 lg:grid-cols-3">
+                        {[0, 1, 2].map((n) => (
+                            <div
+                                key={n}
+                                className="h-40 animate-pulse rounded-2xl border border-slate-200 bg-white"
+                            />
+                        ))}
+                    </div>
+                    <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+                        {[0, 1, 2, 3].map((n) => (
+                            <div
+                                key={n}
+                                className="h-36 animate-pulse rounded-2xl border border-slate-200 bg-white"
+                            />
+                        ))}
+                    </div>
+                </main>
+            </div>
+        );
+    }
 
     return (
         <div className="min-h-screen bg-slate-50">
             <AppHeader
                 stationId={stationId}
                 stationName={stationName}
-                connectionStatus={current?.connectionStatus ?? null}
+                connectionStatus={connectionStatus}
                 operatingMode={activeMode}
+                liveMode={current?.mode ?? null}
+                batteryPct={batteryPct}
                 userRole={userRole}
-                onModeChange={handleModeChange}
-                onTestAction={handleTestAction}
+                onModeChange={canControl ? handleModeChange : undefined}
+                onTestAction={canControl ? handleTestAction : undefined}
             />
 
             <main className="mx-auto max-w-7xl space-y-6 px-4 py-6 sm:px-6">
-                {!isAuthenticated || unauthorized ? (
-                    <ApiKeyPrompt
-                        message={
-                            unauthorized
-                                ? 'Chybějící nebo neplatný API klíč (401 Unauthorized).'
-                                : undefined
-                        }
-                        onSuccess={() => fetchDashboard(true)}
+                {!isAuthenticated || sessionExpired ? (
+                    <LoginForm
+                        message={sessionExpired ? SESSION_EXPIRED_MESSAGE : undefined}
+                        onSuccess={() => setSessionExpired(false)}
                     />
                 ) : (
                     <>
@@ -176,17 +332,22 @@ export function Dashboard({ refreshIntervalMs = 15000 }: DashboardProps) {
                             </div>
                         )}
 
-                        {current?.connectionStatus === 'OFFLINE' && (
+                        {showOfflineBanner && (
                             <div className="flex items-center gap-2.5 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
                                 <WifiOff className="h-4 w-4 shrink-0 text-amber-600" />
                                 <span>
-                  Stanice je aktuálně <strong>OFFLINE</strong>. Poslední data
-                  dorazila{' '}
-                                    <strong>
-                    {new Date(current.lastUpdate).toLocaleString('cs-CZ')}
-                  </strong>
-                  .
-                </span>
+                                    Stanice je aktuálně <strong>OFFLINE</strong>.
+                                    {current?.lastUpdate && (
+                                        <>
+                                            {' '}
+                                            Poslední data dorazila{' '}
+                                            <strong>
+                                                {new Date(current.lastUpdate).toLocaleString('cs-CZ')}
+                                            </strong>
+                                            .
+                                        </>
+                                    )}
+                                </span>
                             </div>
                         )}
 
@@ -228,9 +389,9 @@ export function Dashboard({ refreshIntervalMs = 15000 }: DashboardProps) {
                                     const thresholds =
                                         meta.key === 'co2' && config
                                             ? {
-                                                warn: config.thresholds.co2Warn,
-                                                crit: config.thresholds.co2Crit,
-                                            }
+                                                  warn: config.thresholds.co2Warn,
+                                                  crit: config.thresholds.co2Crit,
+                                              }
                                             : null;
 
                                     return (
