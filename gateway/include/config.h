@@ -37,6 +37,12 @@ enum class OperatingMode : uint8_t {
   NightMode = 3,
 };
 
+// esp32-hal-gpio.h defines DISABLED as 0x00. Drop that macro so the enumerator
+// below stays intact when this header is parsed after Arduino.h.
+#ifdef DISABLED
+#undef DISABLED
+#endif
+
 enum class SensorMask : uint8_t {
   ACTIVE = 0,
   MONITOR_ONLY = 1,

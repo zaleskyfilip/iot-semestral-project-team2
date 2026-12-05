@@ -3,6 +3,12 @@
 #include <stdint.h>
 #include <time.h>
 
+// Arduino.h may be included before this header and will redefine the gpio
+// macro cleared in config.h. Clear it again for the rest of the .cpp.
+#ifdef DISABLED
+#undef DISABLED
+#endif
+
 #include "config.h"
 
 constexpr uint32_t kSensorWarmupMs = 60000UL;
