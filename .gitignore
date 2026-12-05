@@ -9,3 +9,4 @@ Thumbs.db
 gateway/include/secrets.h
 *.local
 repomix-output.xml
+gateway/.pio/
